@@ -1,0 +1,126 @@
+name: theluma
+
+# Блоки x-* это заготовки, сами они ничего не запускают. Сервис подключает заготовку строкой «<<: *app»,
+# чтобы не повторять одни и те же настройки в каждом.
+
+# Общее для всех контейнеров с нашим кодом
+x-app: &app
+  image: theluma-app
+  restart: unless-stopped
+  logging:
+    options:
+      max-size: 10m
+      max-file: "3"
+  env_file:
+    # Значения по умолчанию, чтобы проект запускался без подготовки. Свои пишем в .env.
+    - path: .env.example
+    - path: .env
+      required: false
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+    redis:
+      condition: service_healthy
+
+# Общее для воркеров: один контейнер = один процесс, число копий задаёт replicas
+x-worker: &worker
+  <<: *app
+  # Образ собирает сервис app, здесь берём готовый.
+  pull_policy: never
+  healthcheck:
+    disable: true
+  # Больше таймаута запроса к нейросети (45 с): при остановке воркер успеет его закончить. Импорт может идти дольше,
+  # тогда его прервут, и он начнётся заново, когда истечёт срок задачи (11 минут). Дублей не будет.
+  stop_grace_period: 60s
+
+services:
+  app:
+    <<: *app
+    build: .
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    volumes:
+      - uploads:/app/storage/app
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/up"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+  # Один раз накатывает миграции и завершается, остальные ждут его.
+  migrate:
+    <<: *app
+    pull_policy: never
+    command: php artisan migrate --force
+    restart: "no"
+    healthcheck:
+      disable: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Раздаёт воркерам столько запросов, сколько позволяют лимиты.
+  dispatcher:
+    <<: *worker
+    command: php artisan measurement:dispatch
+
+  # У каждой нейросети своя очередь и свои воркеры. Имя очереди = имя нейросети в config/llm.php.
+  worker-groq:
+    <<: *worker
+    command: php artisan queue:work redis --queue=groq --sleep=1 --max-time=3600
+
+  worker-stub:
+    <<: *worker
+    command: php artisan queue:work redis --queue=stub --sleep=1 --max-time=3600
+    deploy:
+      # Запросов в секунду × время ответа: 300 в минуту по 2 секунды = 10.
+      replicas: ${STUB_WORKERS:-10}
+
+  worker-parsing:
+    <<: *worker
+    command: php artisan queue:work redis --queue=parsing --sleep=1 --max-time=3600
+    deploy:
+      replicas: ${PARSING_WORKERS:-2}
+
+  worker-background:
+    <<: *worker
+    command: php artisan queue:work redis-long --queue=background --timeout=600 --sleep=1 --max-time=3600
+    volumes:
+      - uploads:/app/storage/app
+
+  postgres:
+    # Не alpine: на нём вставка шла в 5–7 раз медленнее.
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_DATABASE:-theluma}
+      POSTGRES_USER: ${DB_USERNAME:-theluma}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-secret}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      # -h: во время первичной настройки Postgres слушает только сокет, и без адреса проверка сработала бы рано.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # AOF: счётчики лимитов и очередь переживают перезапуск.
+    command: redis-server --appendonly yes
+    volumes:
+      - redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  postgres:
+  redis:
+  uploads:

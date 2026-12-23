@@ -1,0 +1,10 @@
+{
+    "brand": "Северный Ветер",
+    "domain": "sever-veter.ru",
+    "description": "Магазин зимней верхней одежды",
+    "competitors": [
+        {"name": "Bask", "domain": "bask.ru"},
+        {"name": "Red Fox", "domain": "redfox.ru"},
+        {"name": "Спортмастер", "domain": "sportmaster.ru"}
+    ]
+}

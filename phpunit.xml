@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
+         bootstrap="vendor/autoload.php"
+         colors="true"
+         cacheResult="false"
+>
+    <testsuites>
+        <testsuite name="Unit">
+            <directory>tests/Unit</directory>
+        </testsuite>
+        <testsuite name="Feature">
+            <directory>tests/Feature</directory>
+        </testsuite>
+    </testsuites>
+    <source>
+        <include>
+            <directory>app</directory>
+        </include>
+    </source>
+    <php>
+        <!-- Именно server, а не env: Docker кладёт свои значения в $_SERVER, и Laravel читает их первыми. -->
+        <server name="APP_ENV" value="testing" force="true"/>
+        <server name="DB_DATABASE" value="theluma_test" force="true"/>
+        <server name="DB_URL" value="" force="true"/>
+        <server name="CACHE_STORE" value="array" force="true"/>
+        <server name="QUEUE_CONNECTION" value="sync" force="true"/>
+        <server name="LOG_CHANNEL" value="null" force="true"/>
+        <!-- Тесты не зависят от .env: проходят и без ключа, и с выключенной нейросетью. -->
+        <server name="GROQ_ENABLED" value="true" force="true"/>
+        <server name="STUB_ENABLED" value="true" force="true"/>
+        <server name="GROQ_API_KEY" value="" force="true"/>
+    </php>
+</phpunit>
